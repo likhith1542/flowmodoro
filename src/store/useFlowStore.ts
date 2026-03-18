@@ -16,34 +16,38 @@ interface TimerState {
 }
 
 interface FlowStore {
-  projects: Project[];
-  sessions: Session[];
-  settings: Settings;
-  isLoaded: boolean;
-  timer: TimerState;
+    projects: Project[];
+    sessions: Session[];
+    settings: Settings;
+    isLoaded: boolean;
+    timer: TimerState;
 
-  loadAll: () => Promise<void>;
-  persist: () => Promise<void>;
+    loadAll: () => Promise<void>;
+    persist: () => Promise<void>;
 
-  addProject: (name: string, color: string) => void;
-  deleteProject: (id: string) => void;
-  updateProject: (id: string, patch: Partial<Pick<Project, "name" | "color">>) => void;
+    addProject: (name: string, color: string) => void;
+    deleteProject: (id: string) => void;
+    updateProject: (
+        id: string,
+        patch: Partial<Pick<Project, "name" | "color">>,
+    ) => void;
 
-  startSession: (opts: {
-    projectId: string;
-    label: string;
-    focusNote: string;
-    plannedPomodoros: number;
-  }) => void;
-  abandonSession: () => void;
-  completeSession: () => void;
+    startSession: (opts: {
+        projectId: string;
+        label: string;
+        focusNote: string;
+        plannedPomodoros: number;
+    }) => void;
+    abandonSession: () => void;
+    completeSession: () => void;
 
-  tickTimer: () => void;
-  pauseTimer: () => void;
-  resumeTimer: () => void;
-  skipPhase: () => void;
+    tickTimer: () => void;
+    pauseTimer: () => void;
+    resumeTimer: () => void;
+    skipPhase: () => void;
+    _advancePhase: (autoStartRespected: boolean) => void;
 
-  updateSettings: (patch: Partial<Settings>) => void;
+    updateSettings: (patch: Partial<Settings>) => void;
 }
 
 const phaseSeconds = (phase: TimerPhase, settings: Settings): number => {
@@ -176,7 +180,7 @@ export const useFlowStore = create<FlowStore>((set, get) => ({
 
   // ── Timer ─────────────────────────────────────────────────────────────────
   tickTimer: () => {
-    const { timer, settings } = get();
+    const { timer } = get();
     if (!timer.isRunning || timer.phase === "idle") return;
 
     // Accumulate focus seconds
