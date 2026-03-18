@@ -1,0 +1,928 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Flowmodoro — Focus Session Manager</title>
+  <meta name="description" content="A Pomodoro-style focus session manager for macOS and Windows. Named sessions, floating mini timer, heatmap stats. Local only." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:wght@300;400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #0A0A0C;
+      --surface: #111114;
+      --border: #1E1E24;
+      --text: #E8E8EC;
+      --muted: #5A5A65;
+      --dim: #2E2E38;
+      --accent: #E8C547;
+      --work: #FF6B6B;
+      --brk: #48DBFB;
+    }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'DM Sans', sans-serif;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+      cursor: none;
+    }
+
+    /* Custom cursor */
+    .cursor {
+      width: 8px; height: 8px;
+      background: var(--accent);
+      border-radius: 50%;
+      position: fixed;
+      pointer-events: none;
+      z-index: 9999;
+      transition: transform 0.15s ease;
+      mix-blend-mode: difference;
+    }
+    .cursor-ring {
+      width: 32px; height: 32px;
+      border: 1px solid var(--accent);
+      border-radius: 50%;
+      position: fixed;
+      pointer-events: none;
+      z-index: 9998;
+      transition: all 0.12s ease;
+      opacity: 0.4;
+    }
+
+    /* Noise overlay */
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.04'/%3E%3C/svg%3E");
+      pointer-events: none;
+      z-index: 0;
+      opacity: 0.6;
+    }
+
+    /* ── Nav ── */
+    nav {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 1.25rem 3rem;
+      border-bottom: 1px solid var(--border);
+      background: rgba(10, 10, 12, 0.85);
+      backdrop-filter: blur(16px);
+    }
+    .nav-logo {
+      font-family: 'Bebas Neue', sans-serif;
+      font-size: 1.5rem;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+      text-decoration: none;
+    }
+    .nav-badge {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.65rem;
+      color: var(--muted);
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+    }
+    .nav-download {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.7rem;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: #000;
+      background: var(--accent);
+      padding: 0.5rem 1.25rem;
+      text-decoration: none;
+      transition: opacity 0.2s;
+    }
+    .nav-download:hover { opacity: 0.8; }
+
+    /* ── Hero ── */
+    .hero {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 8rem 2rem 4rem;
+      position: relative;
+    }
+
+    /* Radial glow */
+    .hero::after {
+      content: '';
+      position: absolute;
+      top: 20%;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 600px;
+      height: 600px;
+      background: radial-gradient(ellipse, rgba(232,197,71,0.06) 0%, transparent 70%);
+      pointer-events: none;
+    }
+
+    .hero-eyebrow {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.7rem;
+      letter-spacing: 0.25em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 1.5rem;
+      opacity: 0;
+      animation: fadeUp 0.6s ease 0.1s forwards;
+    }
+
+    .hero-title {
+      font-family: 'Bebas Neue', sans-serif;
+      font-size: clamp(5rem, 14vw, 11rem);
+      line-height: 0.9;
+      letter-spacing: 0.02em;
+      color: var(--text);
+      margin-bottom: 1.5rem;
+      opacity: 0;
+      animation: fadeUp 0.7s ease 0.2s forwards;
+    }
+    .hero-title span { color: var(--accent); }
+
+    .hero-sub {
+      font-size: 1.1rem;
+      font-weight: 300;
+      color: var(--muted);
+      max-width: 480px;
+      line-height: 1.7;
+      margin-bottom: 3rem;
+      opacity: 0;
+      animation: fadeUp 0.7s ease 0.35s forwards;
+    }
+
+    .hero-actions {
+      display: flex;
+      gap: 1rem;
+      align-items: center;
+      opacity: 0;
+      animation: fadeUp 0.7s ease 0.5s forwards;
+    }
+
+    .btn-primary {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.75rem;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #000;
+      background: var(--accent);
+      padding: 0.875rem 2rem;
+      text-decoration: none;
+      transition: all 0.2s;
+      position: relative;
+    }
+    .btn-primary::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: #fff;
+      opacity: 0;
+      transition: opacity 0.2s;
+    }
+    .btn-primary:hover::after { opacity: 0.1; }
+
+    .btn-secondary {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.75rem;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--muted);
+      text-decoration: none;
+      padding: 0.875rem 1.5rem;
+      border: 1px solid var(--border);
+      transition: all 0.2s;
+    }
+    .btn-secondary:hover { color: var(--text); border-color: var(--dim); }
+
+    .hero-note {
+      margin-top: 1.5rem;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.65rem;
+      color: var(--dim);
+      letter-spacing: 0.1em;
+      opacity: 0;
+      animation: fadeUp 0.7s ease 0.65s forwards;
+    }
+
+    /* ── Timer preview ── */
+    .timer-preview {
+      margin-top: 5rem;
+      opacity: 0;
+      animation: fadeUp 0.9s ease 0.7s forwards;
+      position: relative;
+    }
+
+    .mock-window {
+      width: min(820px, 92vw);
+      background: #0E0E11;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 40px 120px rgba(0,0,0,0.7), 0 0 0 1px rgba(255,255,255,0.04);
+    }
+
+    .mock-titlebar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0.75rem 1rem;
+      border-bottom: 1px solid var(--border);
+      background: #111114;
+    }
+    .mock-titlebar-title {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.6rem;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--dim);
+    }
+    .mock-dots { display: flex; gap: 6px; }
+    .mock-dot {
+      width: 10px; height: 10px; border-radius: 50%;
+    }
+
+    .mock-body {
+      display: flex;
+      height: 420px;
+    }
+
+    .mock-sidebar {
+      width: 180px;
+      border-right: 1px solid var(--border);
+      padding: 1.25rem 0.75rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      background: #111114;
+    }
+
+    .mock-app-name {
+      font-family: 'Bebas Neue', sans-serif;
+      font-size: 1.1rem;
+      color: var(--accent);
+      padding: 0 0.5rem;
+      margin-bottom: 0.75rem;
+    }
+    .mock-app-sub {
+      font-size: 0.6rem;
+      color: var(--muted);
+      padding: 0 0.5rem;
+      margin-top: -0.75rem;
+      margin-bottom: 1rem;
+    }
+
+    .mock-nav-item {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.4rem 0.6rem;
+      border-radius: 6px;
+      font-size: 0.72rem;
+      color: var(--muted);
+    }
+    .mock-nav-item.active {
+      background: #1C1C22;
+      color: var(--text);
+    }
+
+    .mock-divider {
+      height: 1px;
+      background: var(--border);
+      margin: 0.5rem 0.5rem;
+    }
+
+    .mock-section-label {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.55rem;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--dim);
+      padding: 0 0.5rem;
+      margin-bottom: 0.25rem;
+    }
+
+    .mock-project {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.35rem 0.6rem;
+      border-radius: 6px;
+      font-size: 0.7rem;
+      color: var(--muted);
+    }
+    .mock-project.active { background: #1C1C22; color: var(--text); }
+    .mock-project-dot {
+      width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+    }
+
+    .mock-footer {
+      margin-top: auto;
+      padding: 0.75rem 0.5rem 0;
+      border-top: 1px solid var(--border);
+    }
+    .mock-footer-label { font-size: 0.6rem; color: var(--dim); }
+    .mock-footer-value {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.85rem;
+      color: var(--accent);
+      font-weight: 500;
+    }
+
+    .mock-main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 1rem;
+      padding: 2rem;
+    }
+
+    .mock-project-badge {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.65rem;
+      font-family: 'JetBrains Mono', monospace;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .mock-session-label {
+      font-family: 'Bebas Neue', sans-serif;
+      font-size: 1.4rem;
+      letter-spacing: 0.05em;
+      color: var(--text);
+    }
+
+    .mock-focus-note {
+      font-size: 0.68rem;
+      color: var(--muted);
+      font-style: italic;
+    }
+
+    .mock-phase-badge {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.6rem;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--work);
+      background: rgba(255,107,107,0.12);
+      border: 1px solid rgba(255,107,107,0.25);
+      padding: 0.2rem 0.75rem;
+      border-radius: 999px;
+    }
+
+    /* Animated ring */
+    .mock-ring-wrap {
+      position: relative;
+      width: 160px;
+      height: 160px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .mock-ring-wrap svg {
+      position: absolute;
+      inset: 0;
+      transform: rotate(-90deg);
+    }
+    .ring-track { stroke: #1C1C22; }
+    .ring-progress {
+      stroke: var(--work);
+      stroke-dasharray: 408;
+      stroke-dashoffset: 100;
+      filter: drop-shadow(0 0 6px rgba(255,107,107,0.5));
+      animation: ringProgress 3s ease-in-out infinite alternate;
+    }
+    @keyframes ringProgress {
+      from { stroke-dashoffset: 100; }
+      to   { stroke-dashoffset: 280; }
+    }
+
+    .mock-time {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 2.2rem;
+      font-weight: 600;
+      color: var(--text);
+      letter-spacing: -0.04em;
+      line-height: 1;
+    }
+    .mock-dots-row {
+      display: flex;
+      gap: 6px;
+      margin-top: 0.5rem;
+    }
+    .mock-pomo-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+    }
+
+    .mock-controls {
+      display: flex;
+      gap: 0.75rem;
+      align-items: center;
+    }
+    .mock-btn {
+      font-size: 0.65rem;
+      padding: 0.4rem 0.9rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      background: #1A1A1E;
+    }
+    .mock-btn.primary {
+      background: var(--accent);
+      color: #000;
+      border-color: var(--accent);
+      font-weight: 600;
+      padding: 0.4rem 1.5rem;
+      box-shadow: 0 0 16px rgba(232,197,71,0.25);
+    }
+
+    /* Mini window mockup */
+    .mock-mini {
+      position: absolute;
+      right: -60px;
+      bottom: 60px;
+      width: 200px;
+      height: 64px;
+      background: #0E0E11;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 1rem;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+      animation: floatMini 4s ease-in-out infinite;
+    }
+    @keyframes floatMini {
+      0%, 100% { transform: translateY(0); }
+      50%       { transform: translateY(-6px); }
+    }
+    .mini-time {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 1.1rem;
+      font-weight: 600;
+      color: var(--work);
+      letter-spacing: -0.04em;
+    }
+    .mini-controls { display: flex; gap: 0.4rem; }
+    .mini-btn {
+      width: 24px; height: 24px; border-radius: 6px;
+      background: #1A1A1E;
+      border: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 0.6rem; color: var(--muted);
+    }
+
+    /* ── Features ── */
+    .features {
+      padding: 6rem 3rem;
+      max-width: 1100px;
+      margin: 0 auto;
+    }
+
+    .section-label {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.65rem;
+      letter-spacing: 0.25em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 1rem;
+    }
+
+    .section-title {
+      font-family: 'Bebas Neue', sans-serif;
+      font-size: clamp(2.5rem, 5vw, 4rem);
+      line-height: 1;
+      color: var(--text);
+      margin-bottom: 3.5rem;
+    }
+
+    .features-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 1px;
+      background: var(--border);
+      border: 1px solid var(--border);
+    }
+
+    .feature-card {
+      background: var(--bg);
+      padding: 2rem;
+      transition: background 0.2s;
+    }
+    .feature-card:hover { background: var(--surface); }
+
+    .feature-icon {
+      font-size: 1.5rem;
+      margin-bottom: 1rem;
+    }
+
+    .feature-name {
+      font-family: 'Bebas Neue', sans-serif;
+      font-size: 1.3rem;
+      letter-spacing: 0.05em;
+      color: var(--text);
+      margin-bottom: 0.5rem;
+    }
+
+    .feature-desc {
+      font-size: 0.82rem;
+      color: var(--muted);
+      line-height: 1.7;
+    }
+
+    /* ── Stack ── */
+    .stack-section {
+      padding: 4rem 3rem;
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .stack-inner {
+      max-width: 1100px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 3rem;
+      flex-wrap: wrap;
+    }
+    .stack-label {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.65rem;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .stack-items {
+      display: flex;
+      gap: 1.5rem;
+      flex-wrap: wrap;
+    }
+    .stack-item {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.75rem;
+      color: var(--text);
+      padding: 0.35rem 0.75rem;
+      border: 1px solid var(--border);
+      letter-spacing: 0.05em;
+    }
+
+    /* ── Download CTA ── */
+    .cta {
+      padding: 8rem 3rem;
+      text-align: center;
+      position: relative;
+      overflow: hidden;
+    }
+    .cta::before {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 800px;
+      height: 400px;
+      background: radial-gradient(ellipse, rgba(232,197,71,0.05) 0%, transparent 70%);
+      pointer-events: none;
+    }
+
+    .cta-number {
+      font-family: 'Bebas Neue', sans-serif;
+      font-size: 10rem;
+      line-height: 1;
+      color: var(--border);
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      user-select: none;
+      letter-spacing: -0.02em;
+    }
+
+    .cta-title {
+      font-family: 'Bebas Neue', sans-serif;
+      font-size: clamp(3rem, 7vw, 6rem);
+      line-height: 1;
+      color: var(--text);
+      margin-bottom: 1rem;
+      position: relative;
+    }
+
+    .cta-sub {
+      font-size: 0.9rem;
+      color: var(--muted);
+      margin-bottom: 2.5rem;
+      position: relative;
+    }
+
+    .cta-actions {
+      display: flex;
+      gap: 1rem;
+      justify-content: center;
+      position: relative;
+    }
+
+    /* ── Footer ── */
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 2rem 3rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: gap;
+    }
+    .footer-left {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.65rem;
+      color: var(--muted);
+      letter-spacing: 0.1em;
+    }
+    .footer-left span { color: var(--accent); }
+    .footer-series {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.65rem;
+      color: var(--dim);
+      letter-spacing: 0.08em;
+    }
+    .footer-series a {
+      color: var(--muted);
+      text-decoration: none;
+      transition: color 0.2s;
+    }
+    .footer-series a:hover { color: var(--accent); }
+
+    /* ── Animations ── */
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(20px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    .reveal {
+      opacity: 0;
+      transform: translateY(24px);
+      transition: opacity 0.6s ease, transform 0.6s ease;
+    }
+    .reveal.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    @media (max-width: 640px) {
+      nav { padding: 1rem 1.25rem; }
+      .features, .cta { padding: 4rem 1.25rem; }
+      .mock-mini { display: none; }
+      .hero-actions { flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="cursor" id="cursor"></div>
+  <div class="cursor-ring" id="cursorRing"></div>
+
+  <!-- Nav -->
+  <nav>
+    <a href="#" class="nav-logo">Flowmodoro</a>
+    <span class="nav-badge">Day 3 / 30</span>
+    <a href="https://github.com/likhith1542/flowmodoro/releases/latest" class="nav-download">↓ Download</a>
+  </nav>
+
+  <!-- Hero -->
+  <section class="hero">
+    <p class="hero-eyebrow">Focus Session Manager</p>
+    <h1 class="hero-title">Flow<span>.</span><br>Don't just<br>timer.</h1>
+    <p class="hero-sub">Named sessions. Floating timer. Local only. Built for people who actually want to get things done.</p>
+    <div class="hero-actions">
+      <a href="https://github.com/likhith1542/flowmodoro/releases/latest" class="btn-primary">↓ Download for macOS</a>
+      <a href="https://github.com/likhith1542/flowmodoro" class="btn-secondary">View Source →</a>
+    </div>
+    <p class="hero-note">Self-signed · macOS & Windows · No account required</p>
+
+    <!-- App mockup -->
+    <div class="timer-preview">
+      <div class="mock-window">
+        <!-- Titlebar -->
+        <div class="mock-titlebar">
+          <div class="mock-dots">
+            <div class="mock-dot" style="background:#FF5F57"></div>
+            <div class="mock-dot" style="background:#FEBC2E"></div>
+            <div class="mock-dot" style="background:#28C840"></div>
+          </div>
+          <span class="mock-titlebar-title">Flowmodoro</span>
+          <div style="width:52px"></div>
+        </div>
+
+        <!-- Body -->
+        <div class="mock-body">
+          <!-- Sidebar -->
+          <div class="mock-sidebar">
+            <div class="mock-app-name">Flowmodoro</div>
+            <div class="mock-app-sub">deep work, tracked</div>
+
+            <div class="mock-nav-item active">⏱ Focus</div>
+            <div class="mock-nav-item">📋 History</div>
+            <div class="mock-nav-item">📊 Stats</div>
+            <div class="mock-nav-item">⚙ Settings</div>
+
+            <div class="mock-divider"></div>
+            <div class="mock-section-label">Projects</div>
+            <div class="mock-project active">
+              <div class="mock-project-dot" style="background:#54A0FF"></div>
+              3D3P
+            </div>
+            <div class="mock-project">
+              <div class="mock-project-dot" style="background:#FF6B6B"></div>
+              DSA
+            </div>
+            <div class="mock-project">
+              <div class="mock-project-dot" style="background:#1DD1A1"></div>
+              Side Projects
+            </div>
+
+            <div class="mock-footer">
+              <div class="mock-footer-label">Today</div>
+              <div class="mock-footer-value">3h 20m</div>
+            </div>
+          </div>
+
+          <!-- Main timer -->
+          <div class="mock-main">
+            <div class="mock-project-badge">
+              <div class="mock-project-dot" style="background:#54A0FF; width:7px; height:7px;"></div>
+              3D3P
+            </div>
+            <div class="mock-session-label">Build the landing page</div>
+            <div class="mock-focus-note">Stay off Slack, no new tabs</div>
+            <div class="mock-phase-badge">Focus</div>
+
+            <div class="mock-ring-wrap">
+              <svg viewBox="0 0 160 160" width="160" height="160">
+                <circle class="ring-track" cx="80" cy="80" r="65" fill="none" stroke-width="3"/>
+                <circle class="ring-progress" cx="80" cy="80" r="65" fill="none" stroke-width="3" stroke-linecap="round"/>
+              </svg>
+              <div>
+                <div class="mock-time">23:41</div>
+                <div class="mock-dots-row" style="justify-content:center">
+                  <div class="mock-pomo-dot" style="background:var(--accent)"></div>
+                  <div class="mock-pomo-dot" style="background:var(--work)"></div>
+                  <div class="mock-pomo-dot" style="background:#1C1C22"></div>
+                  <div class="mock-pomo-dot" style="background:#1C1C22"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="mock-controls">
+              <div class="mock-btn">Abandon</div>
+              <div class="mock-btn primary">Pause</div>
+              <div class="mock-btn">Skip →</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Floating mini timer -->
+      <div class="mock-mini">
+        <div style="display:flex;align-items:center;gap:8px">
+          <div class="mock-project-dot" style="background:#54A0FF;width:7px;height:7px"></div>
+          <div class="mini-time">23:41</div>
+        </div>
+        <div class="mini-controls">
+          <div class="mini-btn">⏸</div>
+          <div class="mini-btn">✕</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Features -->
+  <section class="features">
+    <p class="section-label reveal">What's inside</p>
+    <h2 class="section-title reveal">Everything you need.<br>Nothing you don't.</h2>
+
+    <div class="features-grid">
+      <div class="feature-card reveal">
+        <div class="feature-icon">🎯</div>
+        <div class="feature-name">Named Sessions</div>
+        <p class="feature-desc">Attach every focus block to a project and a task. Know exactly where your time went.</p>
+      </div>
+      <div class="feature-card reveal">
+        <div class="feature-icon">📌</div>
+        <div class="feature-name">Focus Notes</div>
+        <p class="feature-desc">Write your intention before starting. It surfaces mid-session so you stay on track.</p>
+      </div>
+      <div class="feature-card reveal">
+        <div class="feature-icon">⊞</div>
+        <div class="feature-name">Mini Floating Timer</div>
+        <p class="feature-desc">Always-on-top compact window. Sits in the corner while you work, never in the way.</p>
+      </div>
+      <div class="feature-card reveal">
+        <div class="feature-icon">📊</div>
+        <div class="feature-name">Heatmap Stats</div>
+        <p class="feature-desc">GitHub-style activity heatmap and per-project focus breakdowns. See your patterns.</p>
+      </div>
+      <div class="feature-card reveal">
+        <div class="feature-icon">🔔</div>
+        <div class="feature-name">Sound & Notifications</div>
+        <p class="feature-desc">Distinct audio cues for each phase. Native OS notifications. Fully configurable.</p>
+      </div>
+      <div class="feature-card reveal">
+        <div class="feature-icon">🔒</div>
+        <div class="feature-name">100% Local</div>
+        <p class="feature-desc">All data lives on your machine. No accounts, no cloud, no subscriptions. Ever.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Stack -->
+  <div class="stack-section reveal">
+    <div class="stack-inner">
+      <span class="stack-label">Built with</span>
+      <div class="stack-items">
+        <span class="stack-item">Tauri v2</span>
+        <span class="stack-item">React 18</span>
+        <span class="stack-item">TypeScript</span>
+        <span class="stack-item">Zustand</span>
+        <span class="stack-item">Tailwind CSS</span>
+        <span class="stack-item">Web Audio API</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- CTA -->
+  <section class="cta">
+    <div class="cta-number">03</div>
+    <h2 class="cta-title reveal">Start your<br>first session.</h2>
+    <p class="cta-sub reveal">Free. Open source. No strings.</p>
+    <div class="cta-actions reveal">
+      <a href="https://github.com/likhith1542/flowmodoro/releases/latest" class="btn-primary">↓ Download for macOS</a>
+      <a href="https://github.com/likhith1542/flowmodoro" class="btn-secondary">GitHub →</a>
+    </div>
+  </section>
+
+  <!-- Footer -->
+  <footer>
+    <div class="footer-left">
+      Flowmodoro · <span>Day 3</span> of 30 Apps in 30 Days · Built by Likhith
+    </div>
+    <div class="footer-series">
+      <a href="https://bloomer.likhith.co.in/">Bloomer</a> ·
+      <a href="https://streakr.likhith.co.in/">Streakr</a> ·
+      <a href="https://flowmodoro.likhith.co.in/">Flowmodoro</a>
+    </div>
+  </footer>
+
+  <script>
+    // Custom cursor
+    const cursor = document.getElementById('cursor');
+    const ring = document.getElementById('cursorRing');
+    let mx = 0, my = 0, rx = 0, ry = 0;
+
+    document.addEventListener('mousemove', (e) => {
+      mx = e.clientX; my = e.clientY;
+      cursor.style.left = mx - 4 + 'px';
+      cursor.style.top  = my - 4 + 'px';
+    });
+
+    function animateRing() {
+      rx += (mx - rx) * 0.12;
+      ry += (my - ry) * 0.12;
+      ring.style.left = rx - 16 + 'px';
+      ring.style.top  = ry - 16 + 'px';
+      requestAnimationFrame(animateRing);
+    }
+    animateRing();
+
+    // Scroll reveal
+    const reveals = document.querySelectorAll('.reveal');
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry, i) => {
+        if (entry.isIntersecting) {
+          setTimeout(() => entry.target.classList.add('visible'), i * 80);
+          observer.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.15 });
+    reveals.forEach(el => observer.observe(el));
+  </script>
+</body>
+</html>
